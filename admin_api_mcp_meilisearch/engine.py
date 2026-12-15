@@ -24,6 +24,10 @@ RETRIEVED = ["content_type", "object_pk", "field", "norm", "object_key"]
 class MeilisearchTaskError(Exception):
     """A Meilisearch task of this engine failed."""
 
+    def __init__(self, task):
+        """Name the task, its type, its status and its error."""
+        super().__init__(f"Meilisearch task {task.uid} ({task.type}) {task.status}: {task.error}")
+
 
 def quote(value) -> str:
     """``value`` as a filter string literal."""
@@ -33,6 +37,11 @@ def quote(value) -> str:
 def any_of(values) -> str:
     """A filter list of string literals, for ``IN``."""
     return "[" + ", ".join(quote(value) for value in values) + "]"
+
+
+def object_key(content_type_id: int, object_pk: str | None) -> str:
+    """The ``distinct`` key of a row: one per object, one per model for the model rows."""
+    return f"{content_type_id}:{object_pk or ''}"
 
 
 def scope_filter(query) -> str:
@@ -69,12 +78,11 @@ class MeilisearchEngine(SearchEngine):
             self.prepare()
         return self.client.index(self.index_uid)
 
-    def _wait(self, task_uid: int):
+    def _wait(self, task_uid: int) -> None:
         """Wait for a task; raise :class:`MeilisearchTaskError` unless it succeeded."""
         task = self.client.wait_for_task(task_uid, timeout_in_ms=self.timeout_ms)
         if task.status != "succeeded":
-            raise MeilisearchTaskError(f"Meilisearch task {task.uid} ({task.type}) {task.status}: {task.error}")
-        return task
+            raise MeilisearchTaskError(task)
 
     def _queued(self, task) -> None:
         """Record a document task for the next :meth:`flush`."""
@@ -109,7 +117,7 @@ class MeilisearchEngine(SearchEngine):
             {"indexUids": [self.index_uid], "types": DOCUMENT_TASKS, "statuses": ["failed"], "from": last, "limit": 1}
         ).results
         if found and found[0].uid >= first:
-            raise MeilisearchTaskError(f"Meilisearch task {found[0].uid} ({found[0].type}) failed: {found[0].error}")
+            raise MeilisearchTaskError(found[0])
 
     def identity(self) -> str:
         """The server URL and the index name, without the key."""
@@ -143,7 +151,7 @@ class MeilisearchEngine(SearchEngine):
                 "object_pk": e.object_pk,
                 "field": e.field,
                 "norm": e.norm,
-                "object_key": f"{e.content_type.pk}:{e.object_pk or ''}",
+                "object_key": object_key(e.content_type.pk, e.object_pk),
                 "indexed_at": now,
             }
             for e in entries
@@ -153,7 +161,7 @@ class MeilisearchEngine(SearchEngine):
     def delete_rows(self, content_type, object_pk, fields) -> None:
         """Delete the documents of an object's ``fields``."""
         if fields:
-            key = quote(f"{content_type.pk}:{object_pk}")
+            key = quote(object_key(content_type.pk, object_pk))
             self._queued(self.index.delete_documents(filter=f"object_key = {key} AND field IN {any_of(fields)}"))
 
     def replace_model_rows(self, rows) -> None:
