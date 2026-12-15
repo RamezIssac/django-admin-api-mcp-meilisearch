@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 5 * * 1"  # weekly, Monday 05:00 UTC: new Django, Meilisearch and Python releases
+  workflow_dispatch:
+  workflow_call:  # reused by release.yml so a tag can only publish what CI passed
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FORCE_COLOR: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - run: uvx nox -s lint
+
+  # The sdist and wheel that release.yml publishes, checked and installed from outside the checkout.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          enable-cache: false
+      - run: uv build
+      - run: uvx twine==7.0.0 check --strict dist/*
+      - name: The wheel installs and imports in a clean environment
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/wheel-env"
+          uv pip install --python "$RUNNER_TEMP/wheel-env" dist/*.whl
+          cd "$RUNNER_TEMP" && wheel-env/bin/python -I -c "import admin_api_mcp_meilisearch; print(admin_api_mcp_meilisearch.__file__)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # The matrix comes from noxfile.py: one job per `tests(...)` session.
+  sessions:
+    runs-on: ubuntu-latest
+    outputs:
+      tests: ${{ steps.list.outputs.tests }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - id: list
+        run: |
+          tests=$(uvx nox -l --json -s tests | jq -c '[.[].session]')
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "$tests" | jq .
+
+  tests:
+    needs: sessions
+    runs-on: ubuntu-latest
+    # The Meilisearch server of the tests; qa.yml starts the same image.
+    services:
+      meilisearch:
+        image: getmeili/meilisearch:v1.60.1
+        env:
+          MEILI_NO_ANALYTICS: "true"
+        ports: ["7700:7700"]
+    strategy:
+      fail-fast: false
+      matrix:
+        session: ${{ fromJSON(needs.sessions.outputs.tests) }}
+    name: ${{ matrix.session }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            noxfile.py
+      # uv downloads the Python each session asks for (3.10 to 3.14).
+      - run: uvx nox -s "$SESSION"
+        env:
+          SESSION: ${{ matrix.session }}

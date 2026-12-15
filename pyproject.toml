@@ -1,0 +1,80 @@
+[project]
+name = "django-admin-api-mcp-meilisearch"
+version = "0.1.0"
+description = "Meilisearch search engine for django-admin-api-mcp: resolve_entities over a Meilisearch index."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Ramez Ashraf" }]
+keywords = ["django", "admin", "mcp", "meilisearch", "search", "ai-agents"]
+requires-python = ">=3.10"
+dependencies = ["django-admin-api-mcp>=0.3", "meilisearch>=0.43,<1"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: Django",
+    "Framework :: Django :: 4.2",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Libraries",
+]
+
+[project.urls]
+Homepage = "https://github.com/RamezIssac/django-admin-api-mcp-meilisearch"
+Documentation = "https://github.com/RamezIssac/django-admin-api-mcp-meilisearch#readme"
+Repository = "https://github.com/RamezIssac/django-admin-api-mcp-meilisearch"
+Issues = "https://github.com/RamezIssac/django-admin-api-mcp-meilisearch/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["admin_api_mcp_meilisearch"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/admin_api_mcp_meilisearch", "/tests", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+
+[dependency-groups]
+dev = ["pytest>=8.2", "pytest-django>=4.8"]
+lint = ["ruff==0.17.6", "zizmor==1.33.1; python_version >= '3.11'"]  # uvx nox -s lint
+
+# The one source of the core until django-admin-api-mcp 0.3.0 is on PyPI: uv installs (nox, CI, qa-gates)
+# take main at this commit. Delete this table before the first release (RELEASING.md).
+[tool.uv]
+override-dependencies = [
+    "django-admin-api-mcp @ git+https://github.com/RamezIssac/django-admin-api-mcp@95ead49429ba209c0e9054230221c5b94c18f42d",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+python_files = ["test_*.py"]
+testpaths = ["tests"]  # not mutants/, the copy mutmut runs in
+pythonpath = ["."]
+filterwarnings = [
+    "error::DeprecationWarning",
+    "error::PendingDeprecationWarning",
+    "error::ResourceWarning",
+    "error::RuntimeWarning",
+    "error::pytest.PytestUnraisableExceptionWarning",
+]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["**/migrations/**"]
+
+[tool.ruff.lint]
+extend-ignore = ["RUF012"]  # Django declares list_display etc. as mutable class attributes
+
+[tool.mutmut]
+source_paths = ["admin_api_mcp_meilisearch"]
+mutate_only_covered_lines = true
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]
