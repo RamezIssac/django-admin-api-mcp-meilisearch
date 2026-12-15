@@ -59,6 +59,9 @@ def test_prepare_creates_the_index_once(engine):
 def test_first_write_prepares_the_index(engine, ct):
     engine.upsert([obj(ct[Customer], 1, "name", "acme trading")])
     assert engine.prepared
+    engine.flush()
+    [doc] = engine.client.index(engine.index_uid).get_documents().results
+    assert doc.object_key == f"{ct[Customer].pk}:1"
     assert stored(engine) == {(OBJECT, ct[Customer].pk, "1", "name", "acme trading")}
 
 
@@ -140,7 +143,7 @@ def test_flush_raises_on_a_failed_task_once(engine, ct):
     index = engine.client.index(engine.index_uid)
     engine.client.wait_for_task(index.update_filterable_attributes([]).task_uid)
     engine.prune([ct[Customer]], older_than=datetime.datetime.now(datetime.timezone.utc))
-    with pytest.raises(MeilisearchTaskError, match="documentDeletion"):
+    with pytest.raises(MeilisearchTaskError, match=r"^Meilisearch task \d+ \(documentDeletion\) failed: \{"):
         engine.flush()
     engine.upsert([obj(ct[Customer], 2, "name", "nile")])
     engine.flush()
@@ -159,10 +162,11 @@ def test_prepare_raises_other_api_errors(server, settings):
 
 
 def test_options_and_identity():
-    engine = MeilisearchEngine("meili", {"URL": "http://search:7700/", "API_KEY": "k", "INDEX": "i", "TIMEOUT_MS": 5})
-    assert (engine.url, engine.index_uid, engine.timeout_ms) == ("http://search:7700", "i", 5)
+    engine = MeilisearchEngine("meili", {"URL": "http://proxy/MEILI-X/", "API_KEY": "k", "INDEX": "i", "TIMEOUT_MS": 5})
+    assert (engine.url, engine.index_uid, engine.timeout_ms) == ("http://proxy/MEILI-X", "i", 5)
     assert engine.client.config.api_key == "k"
-    assert engine.identity() == "http://search:7700/i"
+    assert engine.identity() == "http://proxy/MEILI-X/i"
+    engine.flush()  # nothing queued: no request to the unreachable URL
     defaults = MeilisearchEngine()
     assert (defaults.name, defaults.url, defaults.index_uid, defaults.timeout_ms) == (
         "meili",
@@ -181,7 +185,7 @@ def test_check(engine):
         "admin_api_mcp_meilisearch.E001",
         "Meilisearch at http://127.0.0.1:9 is not reachable.",
     )
-    assert "ADMIN_API_SEARCH['ENGINES']['meili']['OPTIONS']['URL']" in error.hint
+    assert error.hint == "Start the server or fix ADMIN_API_SEARCH['ENGINES']['meili']['OPTIONS']['URL']."
 
 
 def test_fingerprint_names_the_index(engine, settings):

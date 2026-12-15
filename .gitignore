@@ -11,3 +11,4 @@ build/
 mutants/
 uv.lock
 proofs/
+.mutmut-cache

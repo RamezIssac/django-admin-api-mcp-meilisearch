@@ -18,7 +18,6 @@ SEARCHABLE = ["norm"]
 FILTERABLE = ["kind", "content_type", "field", "object_key", "indexed_at"]
 DOCUMENT_TASKS = ["documentAdditionOrUpdate", "documentDeletion"]
 ROWS_LIMIT = 1000  # rows of one search page's candidates, Meilisearch's default maxTotalHits
-RETRIEVED = ["content_type", "object_pk", "field", "norm", "object_key"]
 
 
 class MeilisearchTaskError(Exception):
@@ -41,7 +40,7 @@ def any_of(values) -> str:
 
 def object_key(content_type_id: int, object_pk: str | None) -> str:
     """The ``distinct`` key of a row: one per object, one per model for the model rows."""
-    return f"{content_type_id}:{object_pk or ''}"
+    return f"{content_type_id}:{object_pk}"
 
 
 def scope_filter(query) -> str:
@@ -59,8 +58,6 @@ class MeilisearchEngine(SearchEngine):
     """Rows in the Meilisearch index ``OPTIONS["INDEX"]``. Writes are queued tasks; :meth:`flush` waits for
     them. Each process prepares the index once before its first read or write."""
 
-    scope_pushdown = False
-
     def __init__(self, name: str = "meili", options: dict | None = None):
         """Read ``URL``, ``API_KEY``, ``INDEX`` and ``TIMEOUT_MS`` from ``options``."""
         super().__init__(name, options)
@@ -68,7 +65,7 @@ class MeilisearchEngine(SearchEngine):
         self.index_uid = self.options.get("INDEX", "admin_api_mcp")
         self.timeout_ms = int(self.options.get("TIMEOUT_MS", 60000))
         self.client = meilisearch.Client(self.url, self.options.get("API_KEY"))
-        self.prepared = False
+        self.prepared = False  # pragma: no mutate, None reads the same
         self.first_task = self.last_task = None  # uids of the document tasks queued since the last flush
 
     @property
@@ -114,7 +111,13 @@ class MeilisearchEngine(SearchEngine):
         self.client.wait_for_task(last, timeout_in_ms=self.timeout_ms)
         self.first_task = self.last_task = None
         found = self.client.get_tasks(
-            {"indexUids": [self.index_uid], "types": DOCUMENT_TASKS, "statuses": ["failed"], "from": last, "limit": 1}
+            {
+                "indexUids": [self.index_uid],
+                "types": DOCUMENT_TASKS,
+                "statuses": ["failed"],
+                "from": last,
+                "limit": 1,  # pragma: no mutate, found[0] is the same with more
+            }
         ).results
         if found and found[0].uid >= first:
             raise MeilisearchTaskError(found[0])
@@ -197,7 +200,6 @@ class MeilisearchEngine(SearchEngine):
                 "distinct": "object_key",
                 "limit": query.limit,
                 "offset": query.offset,
-                "attributesToRetrieve": ["object_key"],
             },
         )
         keys = [hit["object_key"] for hit in found["hits"]]
@@ -210,7 +212,6 @@ class MeilisearchEngine(SearchEngine):
                 "matchingStrategy": "all",
                 "limit": ROWS_LIMIT,
                 "showRankingScore": True,
-                "attributesToRetrieve": RETRIEVED,
             },
         )["hits"]
         order = {key: i for i, key in enumerate(keys)}
